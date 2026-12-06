@@ -29,6 +29,33 @@ NeuroRoute follows a modular architecture consisting of:
 7. **Response Verification:** Performs heuristic checks on generated responses.
 8. **Database:** Stores request information for history and analytics.
 
+```markdown
+### Architecture Diagram
+
+```mermaid
+flowchart TD
+    A["User Request"] --> B["Streamlit Interface"]
+    B --> C["Complexity Estimator"]
+    C --> D["Routing Engine"]
+    D --> E["Graph Planner"]
+    E --> F["Orchestrator"]
+
+    F --> G["Local Model - Ollama"]
+    F --> H["Cloud Model - Gemini"]
+    F --> I["Tool Executor - Calculator"]
+
+    G --> J["Mediator"]
+    H --> J
+    I --> J
+
+    J --> K["Response Verifier"]
+    K --> L["Final Response"]
+
+    F --> M[("MySQL Database")]
+    M --> N["History and Analytics"]
+```
+
+
 ## Technology Stack
 
 | Technology | Purpose |
