@@ -29,7 +29,6 @@ NeuroRoute follows a modular architecture consisting of:
 7. **Response Verification:** Performs heuristic checks on generated responses.
 8. **Database:** Stores request information for history and analytics.
 
-```markdown
 ### Architecture Diagram
 
 ```mermaid
