@@ -32,188 +32,244 @@ def _format_ms(value) -> str:
     return f"{float(value):,.0f} ms"
 
 
+
 def render_playground() -> None:
     from engine.orchestrator import route_verify_and_execute
 
     st.title("AI Playground")
-    st.caption("Submit a request and inspect how NeuroRoute selects, executes and verifies an AI pathway.")
+    st.caption(
+        "Submit a request and let NeuroRoute select, execute and verify "
+        "an appropriate AI pathway."
+    )
 
     st.info(
-        "Privacy notice: NeuroRoute may send eligible prompts to Google Gemini, including when a local or cloud provider fails and fallback is used. "
-        "Do not submit passwords, personal data, confidential company information or other sensitive content."
-    )
-    cloud_consent = st.checkbox(
-        "I understand that this request may be processed by Google Gemini cloud services.",
-        value=False,
-        key="cloud_processing_consent",
-    )
-    allow_quality_escalation = st.checkbox(
-        "Allow one additional cloud-model attempt if response verification requests escalation.",
-        value=False,
-        disabled=not cloud_consent,
-        key="quality_escalation_consent",
+        "Privacy notice: Requests may be processed by Google Gemini cloud "
+        "services depending on routing and fallback decisions. Avoid entering "
+        "passwords, personal information or confidential content."
     )
 
     with st.form("neuroroute_prompt_form", clear_on_submit=False):
         prompt = st.text_area(
-            "Your request",
-            placeholder="Example: Design a resilient model-routing strategy for a customer-support platform...",
-            height=150,
+            "Your question",
+            placeholder="Example: Design a reliable AI inference architecture...",
+            height=140,
             max_chars=12000,
         )
         submitted = st.form_submit_button(
             "Run NeuroRoute",
             type="primary",
-            disabled=not cloud_consent,
             width="stretch",
         )
 
-    if not cloud_consent:
-        st.caption("Enable cloud-processing consent to run the hybrid router. This prototype can route requests to local or cloud models.")
-
     if submitted:
         clean_prompt = (prompt or "").strip()
+
         if not clean_prompt:
-            st.warning("Enter a request before running NeuroRoute.")
+            st.warning("Enter a question before running NeuroRoute.")
             return
+
         progress_status = st.status(
-            "Starting NeuroRoute execution...",
+            "NeuroRoute is processing your request...",
             state="running",
-            expanded=True,
+            expanded=False,
         )
 
         event_labels = {
-            "execution_started": "Starting execution",
+            "execution_started": "Starting request processing",
             "routing_started": "Analysing request complexity",
-            "route_selected": "Route selected",
-            "provider_attempt_started": "Executing provider",
-            "provider_attempt_finished": "Provider attempt finished",
-            "fallback_started": "Trying fallback provider",
-            "verification_started": "Verifying response",
-            "verification_finished": "Initial verification finished",
-            "escalation_started": "Escalating to a higher-tier model",
-            "escalation_finished": "Escalation attempt finished",
-            "escalated_verification_started": "Verifying escalated response",
-            "escalated_verification_finished": "Escalated verification finished",
-            "telemetry_started": "Saving execution telemetry",
-            "telemetry_finished": "Telemetry operation finished",
-            "execution_finished": "Execution completed",
+            "route_selected": "Inference pathway selected",
+            "provider_attempt_started": "Running selected model",
+            "provider_attempt_finished": "Model response received",
+            "fallback_started": "Trying an alternative model",
+            "verification_started": "Checking response quality",
+            "verification_finished": "Response quality check completed",
+            "escalation_started": "Attempting quality improvement",
+            "escalation_finished": "Quality improvement attempt completed",
+            "escalated_verification_started": "Checking improved response",
+            "escalated_verification_finished": "Final quality check completed",
+            "telemetry_started": "Recording performance metrics",
+            "telemetry_finished": "Performance metrics recorded",
+            "execution_finished": "Request completed",
         }
 
         def report_progress(event, details):
-            label = event_labels.get(event, event.replace("_", " ").title())
-
+            label = event_labels.get(
+                event, "Processing your request"
+            )
             progress_status.write(label)
-
-            if details.get("provider"):
-                progress_status.write(
-                    f"Provider: {details['provider']}"
-                )
-
-            if details.get("model"):
-                progress_status.write(
-                    f"Model: {details['model']}"
-                )
-
-            if event == "route_selected":
-                progress_status.write(
-                    f"Complexity: {details['complexity']} "
-                    f"({details['score']}/100)"
-                )
-
-            if event == "verification_finished":
-                progress_status.write(
-                    f"Verification: {details['status']} "
-                    f"({details['score']}/100)"
-                )
-
-            if event == "telemetry_finished":
-                progress_status.write(
-                    "Database save: "
-                    + ("Successful" if details["saved"] else "Unsuccessful")
-                )
 
             if event == "execution_finished":
                 progress_status.update(
                     label="NeuroRoute execution completed",
                     state="complete",
-                    expanded=True,
+                    expanded=False,
                 )
 
         try:
             plan, result, verification = route_verify_and_execute(
                 clean_prompt,
-                allow_cloud_escalation=allow_quality_escalation,
+                allow_cloud_escalation=False,
                 persist_telemetry=True,
                 progress_callback=report_progress,
             )
         except Exception as exc:
             progress_status.update(
-                label="NeuroRoute execution failed",
+                label="Request processing failed",
                 state="error",
-                expanded=True,
+                expanded=False,
             )
             st.error(
-                f"NeuroRoute execution failed: {type(exc).__name__}: {exc}"
+                f"NeuroRoute encountered an error: {type(exc).__name__}: {exc}"
             )
             return
 
         st.divider()
         st.subheader("Execution result")
+
         status_label = execution_label(plan, result)
+
         if not result.success:
-            st.error("The request could not be completed by the configured providers.")
+            st.error(
+                "The request could not be completed by the configured models."
+            )
         elif status_label == "Fallback / degraded route":
             st.warning(
-                f"A fallback model handled this request. Requested model: {plan.model}; "
-                f"executed model: {result.model}. Review the answer carefully, especially for high-complexity requests."
+                "An alternative model completed the request. "
+                "Review the response carefully."
             )
         else:
-            st.success("Request completed using the selected model.")
+            st.success("Request completed.")
 
-        col1, col2, col3, col4 = st.columns(4)
-        col1.metric("Complexity", f"{plan.complexity.title()} · {plan.score}/100")
-        col2.metric("Selected model", plan.model)
-        col3.metric("Executed model", result.model)
-        col4.metric("Latency", _format_ms(result.total_latency_ms or result.latency_ms))
+        # Collect execution metrics.
+        attempts = getattr(result, "execution_attempts", []) or []
+        latency = result.total_latency_ms or result.latency_ms
+        input_tokens = getattr(result, "input_tokens", None)
+        output_tokens = getattr(result, "output_tokens", None)
 
-        st.markdown("#### Routing explanation")
-        st.write(plan.reason)
-        st.caption(f"Execution status: {status_label} · Provider: {result.provider} · Fallback used: {'Yes' if result.fallback_used else 'No'}")
+        # Display six metrics in a balanced 3-column layout.
+        c1, c2, c3 = st.columns(3)
+        c1.metric(
+            "Complexity",
+            f"{plan.complexity.title()} · {plan.score}/100",
+        )
+        c2.metric("Selected model", plan.model)
+        c3.metric("Executed model", result.model)
 
-        st.markdown("#### Response verification")
-        v1, v2, v3 = st.columns(3)
-        v1.metric("Verification status", verification.status)
-        v2.metric("Heuristic score", f"{verification.score}/100")
-        v3.metric("Factuality", "Not independently verified")
-        if verification.reasons:
-            for reason in verification.reasons:
-                st.caption(f"• {reason}")
-        st.caption("Verification is a heuristic quality check. PASS does not establish factual correctness.")
+        c4, c5, c6 = st.columns(3)
+        c4.metric("Total latency", _format_ms(latency))
+        c5.metric(
+            "Input tokens",
+            f"{input_tokens:,}" if input_tokens is not None else "Unavailable",
+        )
+        c6.metric(
+            "Output tokens",
+            f"{output_tokens:,}" if output_tokens is not None else "Unavailable",
+        )
 
-        st.markdown("#### AI response")
+        st.divider()
+        st.subheader("Answer")
+
         if result.success and result.text:
             st.markdown(result.text)
         else:
             st.error(result.error or "No response was returned.")
 
-        with st.expander("Execution trace and telemetry"):
-            trace = getattr(result, "execution_attempts", []) or []
-            if trace:
-                st.dataframe(pd.DataFrame(trace), hide_index=True, width="stretch")
-            st.write({
-                "request_id": getattr(result, "request_id", None),
-                "telemetry_saved": getattr(result, "telemetry_saved", False),
-                "telemetry_error": getattr(result, "telemetry_error", None),
-                "quality_escalated": getattr(result, "quality_escalated", False),
-                "escalation_error": getattr(result, "escalation_error", None),
-            })
-        if getattr(result, "telemetry_saved", False):
-            st.caption(f"Execution metadata saved to MySQL. Request ID: {result.request_id}")
-        elif getattr(result, "telemetry_error", None):
-            st.warning(f"Response completed, but telemetry could not be saved: {result.telemetry_error}")
+        # One expandable section for technical and diagnostic information.
+        with st.expander("Additional Information", expanded=False):
+            st.markdown("#### Routing decision")
+            st.write(plan.reason or "No additional routing explanation available.")
+
+            st.caption(
+                f"Execution status: {status_label} · "
+                f"Provider: {result.provider} · "
+                f"Fallback used: {'Yes' if result.fallback_used else 'No'}"
+            )
+
+            st.divider()
+            st.markdown("#### Response quality")
+
+            v1, v2 = st.columns(2)
+            v1.metric("Verification status", verification.status)
+            v2.metric("Heuristic quality score", f"{verification.score}/100")
+
+            if verification.reasons:
+                for reason in verification.reasons:
+                    st.caption(f"• {reason}")
+
+            st.caption(
+                "This is a heuristic quality check, not independent "
+                "fact-checking. PASS does not guarantee factual correctness."
+            )
+
+            st.divider()
+            st.markdown("#### Planned capabilities")
+
+            graph = getattr(result, "execution_graph", {}) or {}
+            capabilities = graph.get("capabilities", [])
+
+            if capabilities:
+                st.write(", ".join(capabilities))
+            else:
+                st.caption("No additional capabilities were selected.")
+
+            if graph:
+                st.caption(
+                    f"Risk assessment: {str(graph.get('risk', 'Unavailable')).title()}"
+                )
+
+            st.divider()
+            st.markdown("#### Model execution history")
+
+            if attempts:
+                history_rows = []
+
+                for attempt in attempts:
+                    attempt_cost = attempt.get("estimated_cost_usd")
+                    if attempt.get("provider") == "ollama":
+                        attempt_cost_display = "Local · not measured"
+                    elif attempt_cost is not None:
+                        attempt_cost_display = f"${float(attempt_cost):.6f}"
+                    else:
+                        attempt_cost_display = "Unavailable"
+
+                    history_rows.append({
+                        "Model": attempt.get("model", "Unavailable"),
+                        "Status": (
+                            "Completed" if attempt.get("success") else "Failed"
+                        ),
+                        "Latency": _format_ms(attempt.get("latency_ms")),
+                        "Estimated cost": attempt_cost_display,
+                    })
+
+                st.dataframe(
+                    pd.DataFrame(history_rows),
+                    hide_index=True,
+                    width="stretch",
+                )
+            else:
+                st.caption("No model-attempt history is available.")
+
+            st.divider()
+            st.markdown("#### Execution record")
+
+            if getattr(result, "telemetry_saved", False):
+                st.success("Performance metadata saved successfully.")
+            elif getattr(result, "telemetry_error", None):
+                st.warning("Performance metadata could not be saved.")
+            else:
+                st.caption("No saved execution record is available.")
+
+            st.caption(
+                "Additional quality escalation: "
+                + (
+                    "Used"
+                    if getattr(result, "quality_escalated", False)
+                    else "Not used"
+                )
+            )
 
     _render_db_status()
+
 
 
 def render_analytics() -> None:

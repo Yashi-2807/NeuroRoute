@@ -97,11 +97,25 @@ def verify_response(prompt: str, result: ModelResult) -> VerificationResult:
     else:
         substance_points = 5
 
+
+
+    cleaned_answer = answer.rstrip()
+
+    # Ignore closing Markdown formatting and math delimiters.
+    cleaned_answer = re.sub(
+        r"(?:\*{1,2}|_{1,2}|`{1,3}|\${1,2})+\s*$",
+        "",
+        cleaned_answer,
+    ).rstrip()
+
     appears_complete = bool(
-        re.search(r"[.!?;:]\s*$", answer)
-        or answer.endswith("```")
+        re.search(r"[.!?;:]\s*$", cleaned_answer)
+        or re.search(r"\d+(?:\.\d+)?\s*$", cleaned_answer)
+        or answer.rstrip().endswith("```")
         or len(answer_words) >= 80
     )
+
+
     has_no_placeholders = _PLACEHOLDER_RE.search(answer) is None
     completion_points = 15 if appears_complete else 8
     placeholder_points = 20 if has_no_placeholders else 0

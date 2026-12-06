@@ -13,6 +13,7 @@ from config.settings import (
     OLLAMA_MODEL,
     OLLAMA_FALLBACK_TIMEOUT_SECONDS,
 )
+from benchmark.pricing import estimate_result_cost
 from models.gemini_client import ask_gemini
 from models.model_result import ModelResult
 from models.ollama_client import ask_ollama
@@ -134,13 +135,15 @@ def _attempt_record(result: ModelResult, attempt_number: int, route_key: str) ->
 def route_and_execute(
     prompt: str,
     *,
+    route_plan: RoutePlan | None = None,
+    fallback_order: tuple[str, ...] | None = None,
     progress_callback: Callable[[str, dict], None] | None = None,
 ) -> tuple[RoutePlan, ModelResult]:
     """Execute the selected route and record every provider/fallback attempt."""
     
     _emit_progress(progress_callback, "routing_started")
 
-    plan = choose_route(prompt)
+    plan = route_plan or choose_route(prompt)
 
     _emit_progress(
         progress_callback,
@@ -163,7 +166,9 @@ def route_and_execute(
 
     errors: list[str] = []
     attempts: list[dict] = []
-    for index, provider_key in enumerate(fallback_orders[plan.provider]):
+
+    selected_fallback_order = fallback_order or fallback_orders[plan.provider]
+    for index, provider_key in enumerate(selected_fallback_order):
         if index > 0:
             _emit_progress(
                 progress_callback,
@@ -187,7 +192,16 @@ def route_and_execute(
         else:
             result = providers[provider_key]()
 
-        attempts.append(_attempt_record(result, index + 1, provider_key))
+        result.estimated_cost_usd, cost_status = estimate_result_cost(
+            provider=result.provider,
+            model=result.model,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+        )
+
+        attempt_record = _attempt_record(result, index + 1, provider_key)
+        attempt_record["cost_estimation_status"] = cost_status
+        attempts.append(attempt_record)
 
         _emit_progress(
             progress_callback,

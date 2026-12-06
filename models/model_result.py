@@ -40,6 +40,11 @@ class ModelResult:
     telemetry_saved: bool = False
     telemetry_error: str | None = None
 
+    # Dynamic inference graph and deterministic tool execution metadata.
+    execution_graph: dict[str, Any] = field(default_factory=dict)
+    tool_results: list[dict[str, Any]] = field(default_factory=list)
+    graph_execution_trace: list[dict[str, Any]] = field(default_factory=list)
+
     def to_dict(self) -> dict:
         """Return a JSON-friendly dictionary for logs and dashboards."""
         return asdict(self)

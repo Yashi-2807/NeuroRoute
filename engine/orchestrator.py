@@ -5,7 +5,10 @@ from typing import Callable
 
 from config.settings import GEMINI_ADVANCED_MODEL, GEMINI_FAST_MODEL
 from engine.router import RoutePlan, route_and_execute
+from engine.graph_planner import build_execution_graph
+from engine.tool_executor import execute_calculation
 from engine.verifier import VerificationResult, verify_response
+from engine.mediator import create_mediator_plan
 from models.gemini_client import ask_gemini
 from models.model_result import ModelResult
 
@@ -70,13 +73,75 @@ def route_verify_and_execute(
 
     _emit_progress(progress_callback, "execution_started")
 
-    if progress_callback is None:
-        plan, first_result = route_and_execute(prompt)
-    else:
-        plan, first_result = route_and_execute(
-            prompt,
-            progress_callback=progress_callback,
-        )
+    # Generate a request-specific inference graph.
+    mediator_plan = create_mediator_plan(prompt)
+
+    plan = RoutePlan(
+        complexity=mediator_plan.complexity,
+        score=mediator_plan.complexity_score,
+        provider=mediator_plan.selected_provider,
+        model=mediator_plan.selected_model,
+        reason=mediator_plan.reason,
+    )
+    graph = build_execution_graph(mediator_plan)
+
+    graph_data = graph.to_dict()
+    graph_trace = [
+        {"node": "input", "status": "completed"},
+        {"node": "complexity", "status": "completed"},
+        {"node": "capabilities", "status": "completed"},
+    ]
+    tool_results = []
+    execution_prompt = prompt
+
+    # Execute the calculator node when the planner selects it.
+    if "calculator" in graph.capabilities:
+        try:
+            calculation = execute_calculation(prompt)
+            tool_results.append(calculation)
+            graph_trace.append({"node": "calculator", "status": "completed"})
+            for node in graph_data["nodes"]:
+                if node["id"] == "calculator":
+                    node["status"] = "executed"
+            execution_prompt += (
+                "\n\nNeuroRoute calculator result (deterministic): "
+                f"{calculation['result']} "
+                f"(expression: {calculation['expression']}). "
+                "Use this result in your answer."
+            )
+            _emit_progress(
+                progress_callback,
+                "tool_finished",
+                tool="calculator",
+                success=True,
+            )
+        except Exception as exc:
+            tool_results.append({
+                "tool": "calculator",
+                "success": False,
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            graph_trace.append({"node": "calculator", "status": "failed"})
+            for node in graph_data["nodes"]:
+                if node["id"] == "calculator":
+                    node["status"] = "failed"
+            _emit_progress(
+                progress_callback,
+                "tool_finished",
+                tool="calculator",
+                success=False,
+            )
+
+    plan, first_result = route_and_execute(
+        execution_prompt,
+        route_plan=plan,
+        fallback_order=mediator_plan.fallback_order,
+        progress_callback=progress_callback,
+    )
+
+    graph_trace.extend([
+        {"node": "inference", "status": "completed" if first_result.success else "failed"},
+    ])
 
     _emit_progress(
         progress_callback,
@@ -98,19 +163,32 @@ def route_verify_and_execute(
     attempts_before_escalation = list(first_result.execution_attempts)
     final_result = first_result
     final_verification = first_verification
+    escalation_status = "not_attempted"
 
-    if first_verification.status != "PASS" and first_result.success:
+    if (
+        first_result.success
+        and (
+            first_verification.status == "REJECTED"
+            or (
+                first_verification.status == "NEEDS_REVIEW"
+                and first_verification.score < 60
+            )
+        )
+    ):
         if not allow_cloud_escalation:
+            escalation_status = "not_allowed"
             first_result.escalation_error = (
                 "Cloud escalation was not enabled. Review the response or retry with permission."
             )
         else:
             next_tier = _next_tier(first_result)
             if next_tier is None:
+                escalation_status = "unavailable"
                 first_result.escalation_error = "No higher configured model tier is available."
             else:
                 _, escalation_model = next_tier
                 first_result.escalation_attempted = True
+                escalation_status = "attempted"
                 first_result.escalation_model = escalation_model
                 _emit_progress(
                     progress_callback,
@@ -139,6 +217,7 @@ def route_verify_and_execute(
                 }
 
                 if not upgraded.success or not upgraded.text.strip():
+                    escalation_status = "failed"
                     first_result.execution_attempts = attempts_before_escalation + [escalation_attempt]
                     first_result.escalation_error = upgraded.error or "Escalation returned an empty response."
                 else:
@@ -169,15 +248,28 @@ def route_verify_and_execute(
 
                     # A larger model is not automatically better; keep the higher score.
                     if upgraded_verification.score > first_verification.score:
+                        escalation_status = "completed"
                         final_result = upgraded
                         final_verification = upgraded_verification
                     else:
+                        escalation_status = "completed_not_selected"
                         first_result.execution_attempts = upgraded.execution_attempts
                         first_result.escalation_error = (
                             "The higher-tier response did not improve the configured verification score; "
                             "the original response was retained."
                         )
 
+    graph_trace.append({
+        "node": "verification",
+        "status": "completed" if final_verification.status == "PASS" else "flagged",
+    })
+    if escalation_status != "not_attempted":
+        graph_trace.append({"node": "escalation", "status": escalation_status})
+    graph_trace.append({"node": "termination", "status": "completed"})
+
+    final_result.execution_graph = graph_data
+    final_result.tool_results = tool_results
+    final_result.graph_execution_trace = graph_trace
     final_result.total_latency_ms = (perf_counter() - request_started) * 1000
 
     if persist_telemetry:
