@@ -1,9 +1,0 @@
-To get into the environment:- source .venv/bin/activate
-
-What does these files do:-
-gemini_client.py: Communicates with Gemini.
-.env: Stores our secret API key.
-.gitignore: Prevents private files and unnecessary folders from being uploaded to GitHub.
-
-
-To run your streamlit application:- python -m streamlit run app.py
